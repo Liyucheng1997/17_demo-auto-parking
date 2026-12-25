@@ -14,15 +14,14 @@ import {
   outerSweepRadius,
   vehicleFootprint,
 } from "../model/vehicle.js";
-import { pointInPolygon } from "../core/geometry.js";
 import { deg2rad, normalizeAngle, rad2deg } from "../core/math.js";
 import { buildEnvironment } from "../planning/planner.js";
 import { ParkingSimulator } from "../sim/simulator.js";
 import { createUltrasonicArray } from "../perception/ultrasonic.js";
-import { MapRenderer } from "./renderer.js";
-import { SERIES_COLORS, TimeSeriesChart } from "./charts.js";
+import { TimeSeriesChart } from "./charts.js";
 import { Dashboard } from "./dashboard.js";
 import { LAYERS, STAGES } from "./stages.js";
+import { setTheme } from "./theme.js";
 
 const $ = (id) => document.getElementById(id);
 const UI = {
@@ -31,14 +30,18 @@ const UI = {
   tooltip: $("tooltip"),
   layerChips: $("layerChips"),
   editButton: $("editButton"),
-  followButton: $("followButton"),
-  resetViewButton: $("resetViewButton"),
+  viewControl: $("viewControl"),
+  xrayButton: $("xrayButton"),
+  nightButton: $("nightButton"),
+  layerButton: $("layerButton"),
+  tabControl: $("tabControl"),
+  pip: $("pip"),
+  pipHole: $("pipHole"),
   playButton: $("playButton"),
   playIcon: $("playIcon"),
   simClock: $("simClock"),
   timeline: $("timeline"),
   speedSelect: $("speedSelect"),
-  stagePill: $("stagePill"),
   selectedSpot: $("selectedSpot"),
   spotType: $("spotType"),
   modeControl: $("modeControl"),
@@ -49,7 +52,6 @@ const UI = {
   resetButton: $("resetButton"),
   pipelineList: $("pipelineList"),
   planTotal: $("planTotal"),
-  stageIndex: $("stageDetailIndex"),
   stageTitle: $("stageDetailTitle"),
   stageSubtitle: $("stageDetailSubtitle"),
   stageBody: $("stageDetailBody"),
@@ -94,51 +96,68 @@ const state = {
   layers: Object.fromEntries(LAYERS.map((l) => [l.key, ["tree", "rs", "path", "sensors", "tracking"].includes(l.key)])),
   focusStage: "search",
   editMode: false,
-  follow: false,
+  gesture: null,
   drag: null,
   egoInvalid: false,
   egoHover: false,
 };
 state.start = { ...state.lot.start };
 
-const renderer = new MapRenderer(UI.canvas, state.lot);
+// 指针监听须先于 OrbitControls 注册：按住本车时要抢先接管拖拽
+UI.canvas.addEventListener("pointerdown", onPointerDown, true);
+UI.canvas.addEventListener("wheel", onWheel, { passive: false, capture: true });
+
+const renderer = await createRenderer();
 const dashboard = new Dashboard($("dashboardCanvas"));
 const charts = {
   speed: new TimeSeriesChart($("chartSpeed"), {
-    title: "车速 v",
+    title: "车速 v  (m/s)",
     unit: "m/s",
     symmetric: true,
     series: [
-      { key: "vRef", label: "参考", color: SERIES_COLORS.reference, dash: [5, 3] },
-      { key: "v", label: "实际", color: SERIES_COLORS.actual },
+      { key: "vRef", label: "参考", color: "text3", dash: [5, 3] },
+      { key: "v", label: "实际", color: "primary" },
     ],
   }),
   steer: new TimeSeriesChart($("chartSteer"), {
-    title: "前轮转角 δ",
+    title: "前轮转角 δ  (°)",
     unit: "°",
     symmetric: true,
     decimals: 1,
     series: [
-      { key: "deltaCmd", label: "指令", color: SERIES_COLORS.reference, dash: [5, 3] },
-      { key: "delta", label: "实际", color: SERIES_COLORS.actual },
+      { key: "deltaCmd", label: "指令", color: "text3", dash: [5, 3] },
+      { key: "delta", label: "实际", color: "primary" },
     ],
   }),
   lateral: new TimeSeriesChart($("chartLateral"), {
-    title: "横向跟踪误差 e_y",
+    title: "横向误差  (cm)",
     unit: "cm",
     symmetric: true,
     decimals: 1,
-    series: [{ key: "ey", label: "e_y", color: SERIES_COLORS.actual }],
+    series: [{ key: "ey", label: "e_y", color: "primary" }],
   }),
   heading: new TimeSeriesChart($("chartHeading"), {
-    title: "航向跟踪误差 e_ψ",
+    title: "航向误差  (°)",
     unit: "°",
     symmetric: true,
     decimals: 2,
-    series: [{ key: "ePsi", label: "e_ψ", color: SERIES_COLORS.actual }],
+    series: [{ key: "ePsi", label: "e_ψ", color: "primary" }],
   }),
 };
 let sensorArray = createUltrasonicArray(state.vehicle);
+
+/** 建模约需 1–2 秒，先让加载画面绘制出来再开始 */
+async function createRenderer() {
+  await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+  try {
+    const { SceneRenderer } = await import("../scene/sceneRenderer.js");
+    return new SceneRenderer(UI.canvas, state.lot);
+  } catch (error) {
+    document.body.classList.add("failed");
+    $("splashText").textContent = "无法创建三维场景：请使用支持 WebGL 2 的浏览器，并开启硬件加速";
+    throw error;
+  }
+}
 
 // —— 规划 Worker ——
 let worker = null;
@@ -201,24 +220,18 @@ function renderModelFacts() {
 function setPhase(phase) {
   state.phase = phase;
   const slot = state.selectedSlotId ? findSlot(state.lot, state.selectedSlotId) : null;
-  const pills = {
-    idle: "等待选位",
-    selected: "车位已锁定",
-    planning: "正在规划",
-    planned: "轨迹就绪",
-    failed: "规划失败",
-    driving: "自动泊车中",
-    done: "泊车完成",
-  };
-  UI.stagePill.textContent = pills[phase] || phase;
-  UI.stagePill.classList.toggle("warn", phase === "failed");
   UI.planButton.disabled = !slot || phase === "planning" || phase === "driving" || state.egoInvalid;
+  UI.planButton.textContent = phase === "planning" ? "正在规划" : phase === "done" || phase === "failed" ? "重新规划" : "规划路径";
+  UI.planButton.hidden = phase === "planned" || phase === "driving";
+  UI.parkButton.hidden = !UI.planButton.hidden;
   UI.parkButton.disabled = phase !== "planned";
+  UI.parkButton.textContent = phase === "driving" ? "正在泊车" : "开始泊车";
   UI.playButton.disabled = !(phase === "driving" || phase === "done");
   UI.timeline.disabled = phase !== "done";
   const busy = phase === "planning" || phase === "driving";
   UI.systemDot.classList.toggle("busy", busy);
-  UI.systemText.textContent = phase === "planning" ? "规划计算中" : phase === "driving" ? "车辆控制已接管" : "系统就绪";
+  UI.systemText.textContent =
+    { selected: "车位已锁定", planning: "正在规划", planned: "轨迹就绪", failed: "规划失败", driving: "自动泊车中", done: "泊车完成" }[phase] || "系统就绪";
   for (const button of [...UI.modeControl.children, ...UI.controllerControl.children]) {
     button.disabled = busy;
   }
@@ -227,16 +240,22 @@ function setPhase(phase) {
 
 function updateHint() {
   const hints = {
-    idle: "点击绿色空闲车位选择目标；拖动白色车辆修改起点（滚轮旋转），在空白处滚轮缩放",
-    selected: "目标已锁定，点击“规划路径”",
-    planning: "Hybrid A* 正在 Web Worker 中搜索…",
-    planned: "轨迹就绪：点击右侧流水线各阶段查看算法细节，或开始泊车",
-    failed: "规划失败：尝试更换车位、减小安全裕度或提高转角利用率",
-    driving: "闭环控制中 · 图中白线为实际行驶轨迹",
-    done: "泊车完成 · 拖动时间轴回看，或选择新车位从当前位置继续",
+    idle: "点选空闲车位作为目标。拖动蓝色车辆可改变起点，滚轮可旋转车头",
+    selected: "目标已锁定，可以规划路径",
+    planning: "Hybrid A* 正在后台搜索",
+    planned: "轨迹就绪。点右侧各阶段查看算法细节，或开始泊车",
+    failed: "没有找到可行路径。可以换一个车位、减小安全裕度或提高转角利用率",
+    driving: "闭环控制中，白线为实际行驶轨迹",
+    done: "泊车完成。拖动时间轴回看，或选择新车位从当前位置继续",
   };
-  UI.hint.textContent = state.editMode ? "编辑模式：点击车位切换占用状态，点击空地放置 / 移除锥桶" : hints[state.phase];
+  UI.hint.textContent = state.editMode ? "点车位切换占用，点空地放置或移除锥桶" : hints[state.phase];
   if (state.egoInvalid && !state.editMode) UI.hint.textContent = "起点与障碍物冲突，请拖动车辆到空旷位置";
+}
+
+function showTarget(slot) {
+  UI.selectedSpot.textContent = slot ? slot.id : "未选择";
+  UI.selectedSpot.classList.toggle("empty", !slot);
+  UI.spotType.textContent = !slot ? "点选空闲车位" : slot.type === "parallel" ? `侧方 ${slot.width.toFixed(1)} × ${slot.depth.toFixed(1)} m` : "垂直 2.5 × 5.3 m";
 }
 
 function selectSlot(slot) {
@@ -245,8 +264,7 @@ function selectSlot(slot) {
   stopSim();
   state.selectedSlotId = slot.id;
   state.plan = null;
-  UI.selectedSpot.textContent = slot.id;
-  UI.spotType.textContent = slot.type === "parallel" ? `侧方 ${slot.width.toFixed(1)} m` : "垂直 2.5 × 5.3 m";
+  showTarget(slot);
   setPhase("selected");
   resetPipeline();
   renderKpis();
@@ -269,8 +287,7 @@ function invalidatePlan(message) {
   const slot = state.selectedSlotId ? findSlot(state.lot, state.selectedSlotId) : null;
   if (slot && slot.occupied) {
     state.selectedSlotId = null;
-    UI.selectedSpot.textContent = "尚未选择";
-    UI.spotType.textContent = "--";
+    showTarget(null);
   }
   setPhase(state.selectedSlotId ? "selected" : "idle");
   resetPipeline();
@@ -341,6 +358,7 @@ function onPlanResult({ id, plan, error }) {
   state.replayStart = performance.now();
   setPhase("planned");
   showPlannedProfile();
+  renderer.setFocus([...plan.search.path, plan.start]);
   focusStage(UI.replayToggle.checked ? "search" : state.focusStage, false);
   showToast(
     `规划完成：${plan.metrics.length.toFixed(1)} m，换挡 ${plan.metrics.gearShifts} 次，耗时 ${plan.metrics.planningMs.toFixed(0)} ms`,
@@ -364,7 +382,9 @@ function startParking() {
   state.viewTime = null;
   updatePlayIcon();
   setPhase("driving");
-  focusStage("control", false);
+  state.layers.cspace = false;
+  renderer.lifted = false;
+  focusStage("control");
 }
 
 function stepSimulation(dtReal) {
@@ -444,7 +464,7 @@ function resetPipeline(running = false) {
   UI.planTotal.textContent = "-- ms";
   UI.pipelineList.innerHTML = STAGES.map(
     (s, i) => `<li data-key="${s.key}" class="${running && s.key !== "control" ? "running" : ""} ${s.key === state.focusStage ? "focus" : ""}">
-      <span class="idx">${String(i + 1).padStart(2, "0")}</span>
+      <span class="idx">${i + 1}</span>
       <div><strong>${s.name}</strong><small>${s.subtitle}</small></div>
       <span class="ms">${running && s.key !== "control" ? "…" : ""}</span>
     </li>`,
@@ -478,7 +498,7 @@ function renderPipeline(result = state.sim?.finished ? state.sim.result() : null
     if (s.key === "control") cls = result ? (result.success ? "done" : "failed") : "";
     else if (time !== null && time !== undefined) cls = s.key === "search" && !plan.success ? "failed" : "done";
     return `<li data-key="${s.key}" class="${cls} ${s.key === state.focusStage ? "focus" : ""}">
-      <span class="idx">${cls === "done" ? "✓" : String(i + 1).padStart(2, "0")}</span>
+      <span class="idx">${i + 1}</span>
       <div><strong>${s.name}</strong><small title="${text}">${text}</small></div>
       <span class="ms">${time !== null && time !== undefined ? `${time.toFixed(time < 10 ? 1 : 0)} ms` : ""}</span>
     </li>`;
@@ -489,16 +509,14 @@ function renderPipeline(result = state.sim?.finished ? state.sim.result() : null
 
 function focusStage(key, applyLayers = true) {
   state.focusStage = key;
-  const index = STAGES.findIndex((s) => s.key === key);
-  const stage = STAGES[index];
-  UI.stageIndex.textContent = String(index + 1).padStart(2, "0");
+  const stage = STAGES.find((s) => s.key === key);
   UI.stageTitle.textContent = stage.name;
   UI.stageSubtitle.textContent = stage.subtitle;
   UI.stageBody.textContent = stage.body;
   UI.stageFormula.textContent = stage.formula;
   for (const li of UI.pipelineList.children) li.classList.toggle("focus", li.dataset.key === key);
   if (applyLayers) {
-    for (const layer of LAYERS) state.layers[layer.key] = stage.layers.includes(layer.key);
+    for (const layer of LAYERS) if (layer.key !== "cspace") state.layers[layer.key] = stage.layers.includes(layer.key);
     renderLayerChips();
     if (key === "search" && state.plan?.success && state.phase === "planned") {
       state.searchProgress = 0;
@@ -533,10 +551,10 @@ function renderKpis(result = state.sim?.finished ? state.sim.result() : null) {
       ["碰撞 / AEB 触发", fmt(`${result.collided ? "是" : "否"} / ${result.aebTriggered}`, "", result.collided ? "bad" : "good")],
     );
     UI.resultBadge.textContent = result.success ? "泊车成功" : "泊车失败";
-    UI.resultBadge.className = `result-badge ${result.success ? "ok" : "bad"}`;
+    UI.resultBadge.className = `badge ${result.success ? "ok" : "bad"}`;
   } else {
     UI.resultBadge.textContent = plan ? (plan.success ? "已规划" : "规划失败") : "未运行";
-    UI.resultBadge.className = `result-badge ${plan && !plan.success ? "bad" : ""}`;
+    UI.resultBadge.className = `badge ${plan && !plan.success ? "bad" : ""}`;
   }
   UI.kpiGrid.innerHTML = items.map(([k, v]) => `<div><dt>${k}</dt>${v}</div>`).join("");
 }
@@ -547,7 +565,7 @@ function gearBands(segments, timeOf) {
   return segments.map((seg, i) => ({
     t0: timeOf(i, 0),
     t1: timeOf(i, 1),
-    color: seg.dir > 0 ? "rgba(69, 230, 167, 0.06)" : "rgba(255, 162, 76, 0.08)",
+    color: seg.dir > 0 ? "forwardBand" : "reverseBand",
   }));
 }
 
@@ -598,7 +616,7 @@ function updateCharts(force = false) {
     if (i === L.t.length || L.gear[i] !== L.gear[startIdx]) {
       const g = L.gear[startIdx];
       if (g === "D" || g === "R") {
-        bands.push({ t0: L.t[startIdx], t1: L.t[i - 1], color: g === "D" ? "rgba(69, 230, 167, 0.06)" : "rgba(255, 162, 76, 0.08)" });
+        bands.push({ t0: L.t[startIdx], t1: L.t[i - 1], color: g === "D" ? "forwardBand" : "reverseBand" });
       }
       startIdx = i;
     }
@@ -613,16 +631,18 @@ function updateCharts(force = false) {
 
 function renderLayerChips() {
   UI.layerChips.innerHTML = LAYERS.map(
-    (l) => `<button type="button" class="chip ${state.layers[l.key] ? "on" : ""}" data-key="${l.key}" style="--chip-color:${l.color}"><i></i>${l.label}</button>`,
+    (l) => `<button type="button" class="${state.layers[l.key] ? "on" : ""}" aria-pressed="${state.layers[l.key]}" data-key="${l.key}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" /></svg>${l.label}</button>`,
   ).join("");
 }
 
 UI.layerChips.addEventListener("click", (e) => {
-  const chip = e.target.closest(".chip");
+  const chip = e.target.closest("button");
   if (!chip) return;
   const key = chip.dataset.key;
   state.layers[key] = !state.layers[key];
   if (key === "speedColor" && state.layers.speedColor) state.layers.path = true;
+  if (key === "cspace" && state.layers.cspace) state.layers.tree = true;
+  if (key === "cspace" || !state.layers.tree) renderer.setLifted(state.layers.cspace && state.layers.tree);
   renderLayerChips();
 });
 
@@ -632,84 +652,77 @@ function eventPoint(e) {
   const rect = UI.canvas.getBoundingClientRect();
   const px = e.clientX - rect.left;
   const py = e.clientY - rect.top;
-  return { px, py, ...renderer.screenToWorld(px, py) };
-}
-
-function slotAt(x, y) {
-  return state.lot.slots.find((s) => pointInPolygon(x, y, s.polygon));
+  return { px, py, ...renderer.pick(px, py, state.phase === "done" ? displayedEgo() : state.start, state.vehicle) };
 }
 
 function canEditStart() {
-  return ["idle", "selected", "planned", "failed", "done"].includes(state.phase) && !state.editMode;
+  return ["idle", "selected", "planned", "failed", "done"].includes(state.phase) && !state.editMode && renderer.view !== "rear";
 }
 
-function onEgo(x, y) {
-  if (state.sim && state.phase !== "done") return false;
-  const pose = state.phase === "done" ? displayedEgo() : state.start;
-  return pointInPolygon(x, y, vehicleFootprint(state.vehicle, pose, 0.1));
-}
-
-UI.canvas.addEventListener("pointerdown", (e) => {
+function onPointerDown(e) {
+  if (e.button !== 0) return;
   const p = eventPoint(e);
-  UI.canvas.setPointerCapture(e.pointerId);
-  if (canEditStart() && onEgo(p.x, p.y)) {
+  state.gesture = { x: e.clientX, y: e.clientY, moved: false };
+  if (canEditStart() && p.ego) {
     if (state.phase === "done") adoptFinalPose();
-    const pose = state.start;
-    state.drag = { kind: "ego", dx: pose.x - p.x, dy: pose.y - p.y, moved: false };
-  } else {
-    state.drag = { kind: "pan", px: p.px, py: p.py, moved: false };
+    state.drag = { dx: state.start.x - p.x, dy: state.start.y - p.y, moved: false };
+    renderer.controls.enabled = false;
+    UI.canvas.setPointerCapture(e.pointerId);
+    UI.canvas.style.cursor = "grabbing";
   }
-});
+}
 
 UI.canvas.addEventListener("pointermove", (e) => {
+  const g = state.gesture;
+  if (g && !g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) > 5) {
+    g.moved = true;
+    if (!state.drag) renderer.takeOver();
+  }
+  if (g && !state.drag) return; // 正在转动镜头
   const p = eventPoint(e);
   const drag = state.drag;
-  if (drag?.kind === "ego") {
+  if (drag) {
+    if (!g?.moved) return;
     drag.moved = true;
     state.start = { x: p.x + drag.dx, y: p.y + drag.dy, theta: state.start.theta };
     if (state.sim) stopSim();
     validateStart();
     return;
   }
-  if (drag?.kind === "pan") {
-    const dx = p.px - drag.px;
-    const dy = p.py - drag.py;
-    if (Math.hypot(dx, dy) > 4 || drag.moved) {
-      drag.moved = true;
-      if (renderer.zoom > 1) renderer.pan(dx, dy);
-      drag.px = p.px;
-      drag.py = p.py;
-    }
-    return;
-  }
-  state.egoHover = canEditStart() && onEgo(p.x, p.y);
-  const slot = slotAt(p.x, p.y);
-  state.hoverSlotId = slot?.id || null;
-  UI.canvas.style.cursor = state.egoHover ? "grab" : slot ? "pointer" : "crosshair";
-  showTooltip(p, slot);
+  state.egoHover = canEditStart() && p.ego;
+  state.hoverSlotId = p.slot?.id || null;
+  UI.canvas.style.cursor = state.egoHover ? "grab" : p.slot || state.editMode ? "pointer" : "default";
+  showTooltip(p, p.slot);
 });
 
 UI.canvas.addEventListener("pointerup", (e) => {
-  const drag = state.drag;
+  const { drag, gesture } = state;
   state.drag = null;
-  if (!drag) return;
-  if (drag.kind === "ego") {
+  state.gesture = null;
+  renderer.controls.enabled = true;
+  if (drag) {
+    UI.canvas.style.cursor = "grab";
     if (drag.moved) invalidatePlan(state.egoInvalid ? "起点与障碍物冲突" : "起点已更新");
     return;
   }
-  if (drag.moved) return;
+  if (!gesture || gesture.moved || renderer.view === "rear") return;
   const p = eventPoint(e);
-  const slot = slotAt(p.x, p.y);
   if (state.editMode) {
-    editSceneAt(p, slot);
+    editSceneAt(p, p.slot);
     return;
   }
-  if (!slot) return;
-  if (slot.occupied) {
-    showToast(`${slot.id} 已被占用，请选择空闲车位（或进入编辑模式修改）`);
+  if (!p.slot) return;
+  if (p.slot.occupied) {
+    showToast(`${p.slot.id} 已被占用，请选择空闲车位`);
     return;
   }
-  selectSlot(slot);
+  selectSlot(p.slot);
+});
+
+UI.canvas.addEventListener("pointercancel", () => {
+  state.drag = null;
+  state.gesture = null;
+  renderer.controls.enabled = true;
 });
 
 UI.canvas.addEventListener("pointerleave", () => {
@@ -718,23 +731,19 @@ UI.canvas.addEventListener("pointerleave", () => {
   UI.tooltip.hidden = true;
 });
 
-UI.canvas.addEventListener(
-  "wheel",
-  (e) => {
-    e.preventDefault();
-    const p = eventPoint(e);
-    if (canEditStart() && onEgo(p.x, p.y) && state.phase !== "done") {
-      state.start = { ...state.start, theta: normalizeAngle(state.start.theta + (e.deltaY > 0 ? -1 : 1) * deg2rad(5)) };
-      validateStart();
-      if (state.plan) invalidatePlan();
-      return;
-    }
-    state.follow = false;
-    UI.followButton.classList.remove("on");
-    renderer.zoomAt(p.px, p.py, e.deltaY > 0 ? 1 / 1.15 : 1.15);
-  },
-  { passive: false },
-);
+/** 在本车上滚动 = 旋转航向；其余位置交给镜头缩放 */
+function onWheel(e) {
+  if (!canEditStart() || state.phase === "done" || !eventPoint(e).ego) {
+    renderer.takeOver();
+    return;
+  }
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  state.start = { ...state.start, theta: normalizeAngle(state.start.theta + (e.deltaY > 0 ? -1 : 1) * deg2rad(5)) };
+  validateStart();
+  if (state.plan) invalidatePlan();
+  updateHint();
+}
 
 function editSceneAt(p, slot) {
   if (state.phase === "driving" || state.phase === "planning") return;
@@ -749,6 +758,7 @@ function editSceneAt(p, slot) {
     invalidatePlan("已移除锥桶");
     return;
   }
+  if (p.x < 0.3 || p.y < 0.3 || p.x > state.lot.width - 0.3 || p.y > state.lot.height - 0.3) return;
   addCone(state.lot, p.x, p.y);
   rebuildEnvironment();
   invalidatePlan("已放置锥桶（临时障碍物）");
@@ -762,10 +772,10 @@ function showTooltip(p, slot) {
   let html;
   if (state.egoHover) {
     const s = state.start;
-    html = `<strong>本车起点</strong><br>后轴中心 (${s.x.toFixed(2)}, ${s.y.toFixed(2)}) m<br>航向 ${rad2deg(s.theta).toFixed(0)}° · 拖动移动 / 滚轮旋转`;
+    html = `<strong>本车起点</strong><br>后轴中心 (${s.x.toFixed(2)}, ${s.y.toFixed(2)}) m<br>航向 ${rad2deg(s.theta).toFixed(0)}°`;
   } else {
     const kind = slot.type === "parallel" ? `侧方车位 ${slot.width.toFixed(1)} × ${slot.depth.toFixed(1)} m` : "垂直车位 2.5 × 5.3 m";
-    html = `<strong>${slot.id}</strong> · ${slot.occupied ? "<span style='color:#ff766f'>已占用</span>" : "<span style='color:#45e6a7'>空闲</span>"}<br>${kind}`;
+    html = `<strong>${slot.id}</strong><i class="${slot.occupied ? "busy" : ""}"></i>${slot.occupied ? "已占用" : "空闲"}<br>${kind}`;
   }
   UI.tooltip.innerHTML = html;
   UI.tooltip.hidden = false;
@@ -819,12 +829,12 @@ UI.resetButton.addEventListener("click", () => {
   if (state.phase === "planning") state.requestId += 1;
   state.start = { ...state.lot.start };
   state.selectedSlotId = null;
-  UI.selectedSpot.textContent = "尚未选择";
-  UI.spotType.textContent = "--";
+  showTarget(null);
+  renderer.focus = null;
   validateStart();
   state.phase = "idle";
   invalidatePlan();
-  renderer.resetView();
+  selectView("overview");
 });
 
 UI.editButton.addEventListener("click", () => {
@@ -833,16 +843,40 @@ UI.editButton.addEventListener("click", () => {
   updateHint();
 });
 
-UI.followButton.addEventListener("click", () => {
-  state.follow = !state.follow;
-  UI.followButton.classList.toggle("on", state.follow);
-  if (!state.follow) renderer.resetView();
+function selectView(name) {
+  for (const b of UI.viewControl.children) b.classList.toggle("active", b.dataset.value === name);
+  renderer.setView(name);
+}
+bindSegmented(UI.viewControl, (value) => renderer.setView(value));
+// 再点一次当前视角即可复位镜头
+UI.viewControl.addEventListener("dblclick", () => renderer.setView(renderer.view));
+
+UI.xrayButton.addEventListener("click", () => {
+  renderer.setXray(UI.xrayButton.classList.toggle("on"));
 });
 
-UI.resetViewButton.addEventListener("click", () => {
-  state.follow = false;
-  UI.followButton.classList.remove("on");
-  renderer.resetView();
+UI.nightButton.addEventListener("click", () => {
+  const on = UI.nightButton.classList.toggle("on");
+  setTheme(on);
+  renderer.setNight(on);
+});
+
+function toggleLayerMenu(open) {
+  UI.layerChips.hidden = !open;
+  UI.layerButton.classList.toggle("on", open);
+  UI.layerButton.setAttribute("aria-expanded", String(open));
+}
+UI.layerButton.addEventListener("click", () => toggleLayerMenu(UI.layerChips.hidden));
+document.addEventListener("pointerdown", (e) => {
+  if (!UI.layerChips.hidden && !e.target.closest(".menu-wrap")) toggleLayerMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") toggleLayerMenu(false);
+});
+
+bindSegmented(UI.tabControl, (value) => {
+  for (const pane of document.querySelectorAll(".pane")) pane.hidden = pane.dataset.pane !== value;
+  if (value === "telemetry") for (const chart of Object.values(charts)) chart.resize();
 });
 
 UI.timeline.addEventListener("input", () => {
@@ -881,7 +915,30 @@ function resizeAll() {
   for (const chart of Object.values(charts)) chart.render();
 }
 
-new ResizeObserver(resizeAll).observe(document.querySelector(".layout"));
+new ResizeObserver(resizeAll).observe($("canvasWrap"));
+
+/** 面板占用的屏幕边距；窄屏时面板在场景下方，不占用画面 */
+function measureInsets() {
+  const stage = UI.canvas.getBoundingClientRect();
+  const wide = window.innerWidth > 1080;
+  if (!wide) return { left: 0, right: 0, top: 50, bottom: 0 };
+  return {
+    left: $("leftColumn").getBoundingClientRect().right,
+    right: stage.width - $("rightColumn").getBoundingClientRect().left,
+    top: 62,
+    bottom: stage.height - $("dock").getBoundingClientRect().top - 24,
+  };
+}
+
+/** 倒车影像小窗：挂倒挡时出现 */
+function updatePip(gear) {
+  const show = gear === "R" && renderer.view !== "rear" && window.innerWidth > 1080;
+  UI.pip.hidden = !show;
+  if (!show) return renderer.setPip(null);
+  const hole = UI.pipHole.getBoundingClientRect();
+  const stage = UI.canvas.getBoundingClientRect();
+  return renderer.setPip({ x: hole.left - stage.left, y: hole.top - stage.top, w: hole.width, h: hole.height });
+}
 
 let lastFrame = performance.now();
 function frame(now) {
@@ -891,7 +948,7 @@ function frame(now) {
   if (state.plan && state.searchProgress < 1) {
     state.searchProgress = Math.min(1, (now - state.replayStart) / SEARCH_REPLAY_MS);
     if (state.searchProgress >= 1 && state.phase === "planned" && state.focusStage === "search") {
-      UI.hint.textContent = "搜索完成：绿色曲线为命中目标的 Reeds-Shepp 解析扩展";
+      UI.hint.textContent = "搜索完成，绿色曲线为命中目标的 Reeds-Shepp 解析扩展";
     }
   }
 
@@ -921,43 +978,45 @@ function frame(now) {
     }
   }
 
-  if (state.follow && sim) renderer.follow(ego.x, ego.y, 2.4);
-
-  let trail = null;
-  if (sim) {
-    const L = sim.log;
-    const end = state.phase === "done" && state.viewTime !== null ? logIndexAt(state.viewTime) : L.x.length - 1;
-    trail = [];
-    for (let i = 0; i <= end; i += 3) trail.push({ x: L.x[i], y: L.y[i] });
-  }
-
-  renderer.render({
-    lot: state.lot,
-    obstacles: state.env.obstacles,
-    sceneVersion: state.sceneVersion,
-    vehicle: state.vehicle,
-    plan: state.plan,
-    layers: state.layers,
-    searchProgress: state.plan ? state.searchProgress : 1,
-    selectedSlotId: state.selectedSlotId,
-    hoverSlotId: state.hoverSlotId,
-    ego,
-    gear: live ? sim.gear : ego.gear || "P",
-    braking: live && sim.lastCommand && Math.abs(sim.lastCommand.v) < Math.abs(sim.state.v) - 0.05,
-    readings: state.layers.sensors ? readings : null,
-    control: live ? sim.lastControl : null,
-    trail,
-    egoInvalid: state.egoInvalid && !sim,
-    egoHover: state.egoHover,
-  });
+  const replaying = sim && state.phase === "done" && state.viewTime !== null;
+  const gear = live ? sim.gear : (sim && ego.gear) || "P";
+  renderer.setInsets(measureInsets());
+  updatePip(gear);
+  renderer.render(
+    {
+      lot: state.lot,
+      obstacles: state.env.obstacles,
+      sceneVersion: state.sceneVersion,
+      vehicle: state.vehicle,
+      plan: state.plan,
+      layers: state.layers,
+      searchProgress: state.plan ? state.searchProgress : 1,
+      selectedSlotId: state.selectedSlotId,
+      hoverSlotId: state.hoverSlotId,
+      ego,
+      gear,
+      moving: live || (replaying && state.viewTime < sim.time - 0.05),
+      hazard: live,
+      braking: live && sim.lastCommand && Math.abs(sim.lastCommand.v) < Math.abs(sim.state.v) - 0.05,
+      readings: state.layers.sensors ? readings : null,
+      control: live ? sim.lastControl : null,
+      log: sim?.log || null,
+      logIndex: replaying ? logIndexAt(state.viewTime) : undefined,
+      egoInvalid: state.egoInvalid && !sim,
+      egoHover: state.egoHover,
+    },
+    dt,
+  );
+  document.body.classList.remove("loading");
 
   dashboard.render({
     vehicle: state.vehicle,
     state: ego,
-    gear: live ? sim.gear : sim && state.phase === "done" ? ego.gear || "P" : "P",
+    gear,
     readings: readings || [],
   });
 
+  if (!UI.tabControl.querySelector('[data-value="telemetry"]').classList.contains("active")) return void requestAnimationFrame(frame);
   for (const chart of Object.values(charts)) chart.render();
   requestAnimationFrame(frame);
 }
@@ -971,5 +1030,6 @@ focusStage("search", false);
 renderKpis();
 clearCharts();
 setPhase("idle");
+showTarget(null);
 resizeAll();
 requestAnimationFrame(frame);

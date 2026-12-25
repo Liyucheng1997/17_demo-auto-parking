@@ -20,7 +20,7 @@ export const STAGES = [
     subtitle: "车位几何 + 泊车方式 → 后轴中心位姿",
     body:
       "运动学模型以后轴中心为参考点，因此目标也用后轴中心位姿表示。倒车入库时车头朝外、车尾距车位底线 0.35 m；车头入库则相反；侧方车位沿道路通行方向居中停放。" +
-      "垂直车位额外设置“预目标”：先规划到车位外 1 m 处，最后一段直线入库，使航向误差在停车前收敛。图中虚线框为目标车身轮廓，淡色框为预目标。",
+      "垂直车位额外设置“预目标”：先规划到车位外 1 m 处，最后一段直线入库，使航向误差在停车前收敛。图中白色角标为目标车身轮廓，淡色细框为预目标，半透明车影为停稳后的位置。",
     formula: "倒车入库：p_goal = p_open + (D − c − l_rear)·û_in ,  θ_goal = θ_in + π\n预目标：  p_pre = p_goal − dir·1.0 m·(cos θ_goal, sin θ_goal)",
     layers: ["path", "sweep"],
   },
@@ -41,7 +41,7 @@ export const STAGES = [
     body:
       "节点保存连续位姿 (x, y, θ)，仅用 0.4 m × 0.4 m × 5° 的离散栅格判重。每个节点按 {前进, 倒车} × 5 个前轮转角生成 10 条定长 0.9 m 的圆弧基元（由运动学模型精确积分），天然满足最小转弯半径。" +
       "代价函数惩罚倒车、换挡、大转角和转角突变。接近目标时周期性尝试 Reeds-Shepp 解析扩展：按代价排序检测多条 RS 曲线，红色虚线为碰撞失败的尝试（× 为碰撞点），绿色为命中目标的曲线。" +
-      "蓝色为前进扩展，橙色为倒车扩展。",
+      "蓝色为前进扩展，橙色为倒车扩展。打开“按航向 θ 升维”图层，可以看到搜索在三维位姿空间里的真实形状。",
     formula:
       "g' = g + l·(1 | w_rev) + w_gear·[换挡] + w_δ·|δ|/δ_max·l + w_Δδ·|Δδ|/δ_max\nf  = g + h ,  w_rev = 1.6, w_gear = 4.0, w_δ = 0.25, w_Δδ = 0.5",
     layers: ["tree", "rs", "raw"],
@@ -80,14 +80,15 @@ export const STAGES = [
 ];
 
 export const LAYERS = [
-  { key: "costmap", label: "代价地图", color: "#ff9a4a" },
-  { key: "heuristic", label: "启发函数", color: "#5aa0ff" },
-  { key: "tree", label: "搜索树", color: "#5aa0ff" },
-  { key: "rs", label: "RS 解析扩展", color: "#ff6b66" },
-  { key: "raw", label: "原始路径", color: "#ffffff" },
-  { key: "path", label: "规划轨迹", color: "#45e6a7" },
-  { key: "speedColor", label: "速度着色", color: "#7dffc7" },
-  { key: "sweep", label: "车身扫掠", color: "#45e6a7" },
-  { key: "sensors", label: "超声波雷达", color: "#f4c86a" },
-  { key: "tracking", label: "跟踪细节", color: "#f4c86a" },
+  { key: "path", label: "规划轨迹" },
+  { key: "speedColor", label: "速度着色" },
+  { key: "sweep", label: "车身扫掠" },
+  { key: "raw", label: "原始路径" },
+  { key: "tree", label: "搜索树" },
+  { key: "cspace", label: "搜索树按航向 θ 升维" },
+  { key: "rs", label: "RS 解析扩展" },
+  { key: "heuristic", label: "启发函数" },
+  { key: "costmap", label: "代价地图" },
+  { key: "sensors", label: "超声波雷达" },
+  { key: "tracking", label: "跟踪细节" },
 ];

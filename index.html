@@ -5,221 +5,173 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="自动泊车规划与控制仿真平台：车辆运动学建模、Hybrid A* + Reeds-Shepp 路径规划、路径平滑、速度规划与闭环跟踪控制的可视化演示。"
+      content="自动泊车规划与控制仿真：程序化建模的三维停车场，Hybrid A* + Reeds-Shepp 路径规划、路径平滑、速度规划与闭环跟踪控制的可视化。"
     />
-    <title>AutoPark 自动泊车仿真平台</title>
+    <title>AutoPark 自动泊车</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%230071e3'/%3E%3Cpath d='M14 30V11h7.5a6.5 6.5 0 0 1 0 13H14' fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="styles.css" />
+    <script type="importmap">
+      { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+    </script>
   </head>
-  <body>
-    <header class="topbar">
-      <a class="brand" href="#" aria-label="AutoPark 首页">
-        <span class="brand-mark">
-          <svg viewBox="0 0 40 40" aria-hidden="true">
-            <path d="M9 29V13.5A4.5 4.5 0 0 1 13.5 9h10a8 8 0 0 1 0 16H17" />
-          </svg>
-        </span>
-        <span>
-          <strong>AutoPark</strong>
-          <small>自动泊车规划与控制仿真平台 · v1.1</small>
-        </span>
-      </a>
-      <nav class="tech-tags" aria-label="核心算法">
-        <span>运动学自行车模型</span>
-        <span>Hybrid A*</span>
-        <span>Reeds-Shepp</span>
-        <span>梯度平滑</span>
-        <span>速度规划</span>
-        <span>后轮反馈 / 纯跟踪</span>
-      </nav>
-      <div class="system-state">
-        <span id="systemDot" class="pulse-dot"></span>
-        <span id="systemText">系统就绪</span>
+  <body class="loading">
+    <div class="stage" id="canvasWrap">
+      <canvas id="mapCanvas" aria-label="停车场三维场景"></canvas>
+      <div id="tooltip" class="map-tooltip" hidden></div>
+    </div>
+    <div class="splash" id="splash"><i></i><span id="splashText">正在生成模型</span></div>
+
+    <nav class="toolbar" aria-label="视角与显示">
+      <div class="segmented" id="viewControl">
+        <button type="button" data-value="overview" class="active">全景</button>
+        <button type="button" data-value="top">俯视</button>
+        <button type="button" data-value="follow">跟随</button>
+        <button type="button" data-value="rear">后视</button>
       </div>
-    </header>
+      <button id="xrayButton" class="toggle" type="button" title="透视车身，查看三电、悬架、转向联动与雷达线束">透视</button>
+      <button id="nightButton" class="toggle" type="button" title="切换夜间照明与深色界面">夜间</button>
+      <button id="editButton" class="toggle" type="button" title="点车位切换占用，点空地放置或移除锥桶">编辑</button>
+      <div class="menu-wrap">
+        <button id="layerButton" class="toggle" type="button" aria-expanded="false" aria-controls="layerChips">图层</button>
+        <div class="layer-menu" id="layerChips" role="group" aria-label="可视化图层" hidden></div>
+      </div>
+    </nav>
 
-    <main class="layout">
-      <section class="card map-card">
-        <div class="card-heading">
-          <div>
-            <p class="section-label">ENVIRONMENT MODEL · 50 m × 30.6 m</p>
-            <h2>停车场环境与规划可视化</h2>
-          </div>
-          <div class="layer-chips" id="layerChips" role="group" aria-label="可视化图层"></div>
+    <aside class="column left" id="leftColumn">
+      <header class="brand">
+        <strong>AutoPark</strong>
+        <span class="system-state"><i id="systemDot"></i><span id="systemText">系统就绪</span></span>
+      </header>
+
+      <section class="card mission">
+        <div class="target">
+          <small>目标车位</small>
+          <strong id="selectedSpot">未选择</strong>
+          <span id="spotType">点选场景中的空闲车位</span>
         </div>
-
-        <div class="canvas-wrap" id="canvasWrap">
-          <canvas id="mapCanvas" aria-label="停车场地图"></canvas>
-          <div id="canvasHint" class="canvas-hint">点击绿色空闲车位选择目标；拖动白色车辆可修改起点，滚轮缩放</div>
-          <div id="tooltip" class="map-tooltip" hidden></div>
-          <div class="map-tools">
-            <button id="editButton" class="tool-button" type="button" title="编辑场景：点车位切换占用，点空地放置/移除锥桶">
-              编辑场景
-            </button>
-            <button id="followButton" class="tool-button" type="button" title="泊车时镜头跟随车辆">跟随视角</button>
-            <button id="resetViewButton" class="tool-button" type="button">重置视角</button>
+        <div class="option">
+          <span>泊车方式</span>
+          <div class="segmented" id="modeControl">
+            <button type="button" data-value="reverse-in" class="active">倒车入库</button>
+            <button type="button" data-value="head-in">车头入库</button>
           </div>
         </div>
-
-        <div class="playback">
-          <button id="playButton" class="icon-button" type="button" disabled aria-label="播放 / 暂停">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path id="playIcon" d="M8 5v14l11-7z" /></svg>
-          </button>
-          <span id="simClock" class="sim-clock">0.0 s</span>
-          <input id="timeline" type="range" min="0" max="1000" value="0" disabled aria-label="仿真时间轴" />
-          <label class="speed-select">
-            倍速
-            <select id="speedSelect">
-              <option value="0.5">0.5×</option>
-              <option value="1">1×</option>
-              <option value="2" selected>2×</option>
-              <option value="4">4×</option>
-              <option value="8">8×</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="stage-detail" id="stageDetail">
-          <div class="stage-detail-head">
-            <span id="stageDetailIndex">01</span>
-            <div>
-              <strong id="stageDetailTitle">环境建模</strong>
-              <small id="stageDetailSubtitle">点击右侧流水线中的任一阶段查看算法说明</small>
-            </div>
+        <div class="option">
+          <span>跟踪控制器</span>
+          <div class="segmented" id="controllerControl">
+            <button type="button" data-value="rear-wheel-feedback" class="active">后轮反馈</button>
+            <button type="button" data-value="pure-pursuit">纯跟踪</button>
           </div>
+        </div>
+        <label class="switch-row">
+          <span>回放搜索过程</span>
+          <input id="replayToggle" type="checkbox" checked />
+        </label>
+        <div class="actions">
+          <button id="planButton" class="btn btn-primary" type="button" disabled>规划路径</button>
+          <button id="parkButton" class="btn btn-primary" type="button" hidden>开始泊车</button>
+          <button id="resetButton" class="btn" type="button">重置</button>
+        </div>
+      </section>
+
+      <section class="card cockpit">
+        <canvas id="dashboardCanvas" aria-label="方向盘、挡位、车速与十二路雷达"></canvas>
+      </section>
+
+      <section class="card pip" id="pip" hidden>
+        <div class="pip-hole" id="pipHole"></div>
+        <span>倒车影像</span>
+      </section>
+    </aside>
+
+    <aside class="column right card" id="rightColumn">
+      <div class="segmented tabs" id="tabControl" role="tablist">
+        <button type="button" role="tab" data-value="algorithm" class="active">算法</button>
+        <button type="button" role="tab" data-value="telemetry">遥测</button>
+        <button type="button" role="tab" data-value="results">评估</button>
+        <button type="button" role="tab" data-value="vehicle">车辆</button>
+      </div>
+
+      <section class="pane" data-pane="algorithm">
+        <div class="pane-head">
+          <h2>规划流水线</h2>
+          <span id="planTotal" class="num">-- ms</span>
+        </div>
+        <ol id="pipelineList" class="pipeline-list"></ol>
+        <article class="stage-detail" id="stageDetail">
+          <strong id="stageDetailTitle"></strong>
+          <small id="stageDetailSubtitle"></small>
           <p id="stageDetailBody"></p>
           <code id="stageDetailFormula"></code>
-        </div>
+        </article>
       </section>
 
-      <aside class="side">
-        <section class="card mission">
-          <div class="panel-heading">
-            <div>
-              <p class="section-label">MISSION</p>
-              <h2>泊车任务</h2>
-            </div>
-            <span id="stagePill" class="stage-pill">等待选位</span>
-          </div>
+      <section class="pane" data-pane="telemetry" hidden>
+        <div class="pane-head">
+          <h2>闭环遥测</h2>
+          <span class="legend"><i class="fwd"></i>前进<i class="rev"></i>倒车</span>
+        </div>
+        <canvas id="chartSpeed" class="chart" aria-label="车速曲线"></canvas>
+        <canvas id="chartSteer" class="chart" aria-label="前轮转角曲线"></canvas>
+        <canvas id="chartLateral" class="chart" aria-label="横向误差曲线"></canvas>
+        <canvas id="chartHeading" class="chart" aria-label="航向误差曲线"></canvas>
+      </section>
 
-          <div class="selection-card">
-            <div class="selection-icon">P</div>
-            <div>
-              <small>目标车位</small>
-              <strong id="selectedSpot">尚未选择</strong>
-            </div>
-            <span id="spotType">--</span>
-          </div>
+      <section class="pane" data-pane="results" hidden>
+        <div class="pane-head">
+          <h2>泊车评估</h2>
+          <span id="resultBadge" class="badge">未运行</span>
+        </div>
+        <dl class="kpi" id="kpiGrid"></dl>
+      </section>
 
-          <div class="option-row">
-            <span>泊车方式</span>
-            <div class="segmented" id="modeControl">
-              <button type="button" data-value="reverse-in" class="active">倒车入库</button>
-              <button type="button" data-value="head-in">车头入库</button>
-            </div>
-          </div>
-          <div class="option-row">
-            <span>跟踪控制器</span>
-            <div class="segmented" id="controllerControl">
-              <button type="button" data-value="rear-wheel-feedback" class="active">后轮反馈</button>
-              <button type="button" data-value="pure-pursuit">纯跟踪</button>
-            </div>
-          </div>
-          <label class="check-row">
-            <input id="replayToggle" type="checkbox" checked />
-            <span>回放 Hybrid A* 搜索过程</span>
+      <section class="pane" data-pane="vehicle" hidden>
+        <div class="pane-head"><h2>车辆与约束</h2></div>
+        <div class="sliders">
+          <label>
+            <span>最大前轮转角 <output id="steerOut"></output></span>
+            <input id="steerRange" type="range" min="28" max="42" step="1" value="36" />
           </label>
-
-          <div class="actions">
-            <button id="planButton" class="button secondary" type="button" disabled>规划路径</button>
-            <button id="parkButton" class="button primary" type="button" disabled>开始泊车</button>
-            <button id="resetButton" class="button ghost" type="button">重置</button>
-          </div>
-        </section>
-
-        <section class="card pipeline">
-          <div class="panel-heading">
-            <div>
-              <p class="section-label">ALGORITHM PIPELINE</p>
-              <h2>算法流水线</h2>
-            </div>
-            <span id="planTotal" class="muted-num">-- ms</span>
-          </div>
-          <ol id="pipelineList" class="pipeline-list"></ol>
-        </section>
-
-        <section class="card cockpit">
-          <div class="panel-heading compact">
-            <p class="section-label">COCKPIT · 执行器与传感器</p>
-          </div>
-          <canvas id="dashboardCanvas" aria-label="驾驶舱仪表"></canvas>
-        </section>
-      </aside>
-
-      <section class="card telemetry">
-        <div class="panel-heading">
-          <div>
-            <p class="section-label">CLOSED-LOOP TELEMETRY</p>
-            <h2>闭环遥测</h2>
-          </div>
-          <span class="muted-num">底色：<i class="band-dot fwd"></i>前进 <i class="band-dot rev"></i>倒车</span>
+          <label>
+            <span>规划转角利用率 <output id="usageOut"></output></span>
+            <input id="usageRange" type="range" min="0.7" max="1" step="0.02" value="0.88" />
+          </label>
+          <label>
+            <span>碰撞安全裕度 <output id="marginOut"></output></span>
+            <input id="marginRange" type="range" min="0.05" max="0.4" step="0.05" value="0.15" />
+          </label>
+          <label>
+            <span>定位噪声 <output id="noiseOut"></output></span>
+            <input id="noiseRange" type="range" min="0" max="0.1" step="0.01" value="0" />
+          </label>
         </div>
-        <div class="chart-grid">
-          <canvas id="chartSpeed" aria-label="车速曲线"></canvas>
-          <canvas id="chartSteer" aria-label="前轮转角曲线"></canvas>
-          <canvas id="chartLateral" aria-label="横向误差曲线"></canvas>
-          <canvas id="chartHeading" aria-label="航向误差曲线"></canvas>
+        <dl class="kpi facts" id="modelFacts"></dl>
+        <div class="stage-detail">
+          <strong>运动学自行车模型</strong>
+          <small>以后轴中心为参考点</small>
+          <code>ẋ = v·cos θ　ẏ = v·sin θ　θ̇ = v·tan δ / L
+δ̇ = sat((δ_cmd − δ) / τ_δ, ±δ̇_max)
+v̇ = sat((v_cmd − v) / τ_v, a_max)</code>
         </div>
       </section>
+    </aside>
 
-      <section class="card results">
-        <div class="panel-heading">
-          <div>
-            <p class="section-label">EVALUATION</p>
-            <h2>规划与泊车评估</h2>
-          </div>
-          <span id="resultBadge" class="result-badge">未运行</span>
-        </div>
-        <dl class="kpi-grid" id="kpiGrid"></dl>
-      </section>
-
-      <section class="card vehicle-model">
-        <div class="panel-heading">
-          <div>
-            <p class="section-label">VEHICLE MODEL</p>
-            <h2>车辆模型与约束</h2>
-          </div>
-        </div>
-        <div class="model-body">
-          <div class="sliders">
-            <label>
-              <span>最大前轮转角 <output id="steerOut"></output></span>
-              <input id="steerRange" type="range" min="28" max="42" step="1" value="36" />
-            </label>
-            <label>
-              <span>规划转角利用率 <output id="usageOut"></output></span>
-              <input id="usageRange" type="range" min="0.7" max="1" step="0.02" value="0.88" />
-            </label>
-            <label>
-              <span>碰撞安全裕度 <output id="marginOut"></output></span>
-              <input id="marginRange" type="range" min="0.05" max="0.4" step="0.05" value="0.15" />
-            </label>
-            <label>
-              <span>定位噪声 <output id="noiseOut"></output></span>
-              <input id="noiseRange" type="range" min="0" max="0.1" step="0.01" value="0" />
-            </label>
-          </div>
-          <dl class="model-facts" id="modelFacts"></dl>
-          <div class="formula-card">
-            <strong>运动学自行车模型（后轴中心为参考点）</strong>
-            <code>ẋ = v·cos θ　ẏ = v·sin θ　θ̇ = v·tan δ / L</code>
-            <code>δ̇ = sat((δ<sub>cmd</sub> − δ) / τ<sub>δ</sub>, ±δ̇<sub>max</sub>)　v̇ = sat((v<sub>cmd</sub> − v) / τ<sub>v</sub>, a<sub>max</sub>)</code>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <footer class="footer">
-      AutoPark v1.1 · 纯前端零依赖 · 规划在 Web Worker 中运行 · 单位：米 / 弧度 / 秒
+    <footer class="dock" id="dock">
+      <p id="canvasHint"></p>
+      <div class="playback card">
+        <button id="playButton" class="play" type="button" disabled aria-label="播放 / 暂停">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path id="playIcon" d="M8 5v14l11-7z" /></svg>
+        </button>
+        <span id="simClock" class="num">0.0 s</span>
+        <input id="timeline" type="range" min="0" max="1000" value="0" disabled aria-label="仿真时间轴" />
+        <select id="speedSelect" aria-label="倍速">
+          <option value="0.5">0.5×</option>
+          <option value="1">1×</option>
+          <option value="2" selected>2×</option>
+          <option value="4">4×</option>
+          <option value="8">8×</option>
+        </select>
+      </div>
     </footer>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>

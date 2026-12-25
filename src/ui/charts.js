@@ -3,10 +3,9 @@
  * 当前时刻游标、换挡区间底色。用于速度、转角、跟踪误差等遥测数据。
  */
 
-export const SERIES_COLORS = {
-  reference: "#3987e5",
-  actual: "#d95926",
-};
+import { theme } from "./theme.js";
+
+const FONT = '-apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif';
 
 export class TimeSeriesChart {
   constructor(canvas, { title, unit, series, yMin = null, yMax = null, symmetric = false, decimals = 2 }) {
@@ -35,7 +34,7 @@ export class TimeSeriesChart {
     });
   }
 
-  /** data: { t: number[], [key]: number[] }；bands: [{t0,t1,color}] */
+  /** data: { t: number[], [key]: number[] }；bands: [{t0,t1,color}]，color 为 theme() 的键名 */
   setData(data, { duration, bands = [] } = {}) {
     this.data = data;
     this.duration = Math.max(1, duration || (data?.t?.length ? data.t[data.t.length - 1] : 1));
@@ -47,12 +46,11 @@ export class TimeSeriesChart {
   }
 
   resize() {
-    const rect = this.canvas.getBoundingClientRect();
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.w = rect.width;
-    this.h = rect.height;
-    this.canvas.width = Math.round(rect.width * this.dpr);
-    this.canvas.height = Math.round(rect.height * this.dpr);
+    this.w = this.canvas.clientWidth;
+    this.h = this.canvas.clientHeight;
+    this.canvas.width = Math.round(this.w * this.dpr);
+    this.canvas.height = Math.round(this.h * this.dpr);
   }
 
   #range() {
@@ -83,11 +81,13 @@ export class TimeSeriesChart {
 
   render() {
     if (!this.w) this.resize();
+    if (!this.w) return;
+    const c = theme();
     const ctx = this.ctx;
     const { w, h, dpr } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const m = { l: 40, r: 10, t: 26, b: 20 };
+    const m = { l: 36, r: 6, t: 28, b: 20 };
     const pw = w - m.l - m.r;
     const ph = h - m.t - m.b;
     const [lo, hi] = this.#range();
@@ -95,19 +95,19 @@ export class TimeSeriesChart {
     const Y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * ph;
 
     // 标题与图例
-    ctx.font = "700 11.5px Inter, 'Microsoft YaHei', sans-serif";
-    ctx.fillStyle = "#edf7f4";
+    ctx.font = `600 13px ${FONT}`;
+    ctx.fillStyle = c.text;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(`${this.title}`, m.l - 30, 11);
-    ctx.font = "500 10.5px Inter, 'Microsoft YaHei', sans-serif";
+    ctx.fillText(`${this.title}`, 4, 11);
+    ctx.font = `400 12px ${FONT}`;
     let lx = w - m.r;
     ctx.textAlign = "right";
     for (const s of [...this.series].reverse()) {
       const tw = ctx.measureText(s.label).width;
-      ctx.fillStyle = "#9db3ac";
+      ctx.fillStyle = c.text2;
       ctx.fillText(s.label, lx, 11);
-      ctx.strokeStyle = s.color;
+      ctx.strokeStyle = c[s.color];
       ctx.lineWidth = 2;
       ctx.setLineDash(s.dash || []);
       ctx.beginPath();
@@ -120,15 +120,15 @@ export class TimeSeriesChart {
 
     // 挡位区间底色
     for (const b of this.bands) {
-      ctx.fillStyle = b.color;
+      ctx.fillStyle = c[b.color];
       ctx.fillRect(X(b.t0), m.t, Math.max(0, X(b.t1) - X(b.t0)), ph);
     }
 
     // 网格与坐标轴
-    ctx.strokeStyle = "rgba(146, 196, 181, 0.1)";
+    ctx.strokeStyle = c.line;
     ctx.lineWidth = 1;
-    ctx.fillStyle = "#829b94";
-    ctx.font = "500 10px Inter, sans-serif";
+    ctx.fillStyle = c.text2;
+    ctx.font = `400 11px ${FONT}`;
     ctx.textAlign = "right";
     const ticks = niceTicks(lo, hi, 4);
     for (const v of ticks) {
@@ -140,7 +140,7 @@ export class TimeSeriesChart {
       ctx.fillText(formatTick(v), m.l - 6, y);
     }
     if (lo < 0 && hi > 0) {
-      ctx.strokeStyle = "rgba(146, 196, 181, 0.32)";
+      ctx.strokeStyle = c.text4;
       ctx.beginPath();
       ctx.moveTo(m.l, Y(0));
       ctx.lineTo(w - m.r, Y(0));
@@ -152,9 +152,6 @@ export class TimeSeriesChart {
       if (t < 0 || t > this.duration) continue;
       ctx.fillText(`${formatTick(t)}s`, X(t), h - m.b + 5);
     }
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillText(this.unit, 4, m.t - 2);
 
     // 曲线
     const data = this.data;
@@ -166,7 +163,7 @@ export class TimeSeriesChart {
       for (const s of this.series) {
         const arr = data[s.key];
         if (!arr) continue;
-        ctx.strokeStyle = s.color;
+        ctx.strokeStyle = c[s.color];
         ctx.lineWidth = 2;
         ctx.lineJoin = "round";
         ctx.setLineDash(s.dash || []);
@@ -183,16 +180,16 @@ export class TimeSeriesChart {
       }
       ctx.restore();
     } else {
-      ctx.fillStyle = "#5f756f";
+      ctx.fillStyle = c.text3;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = "500 11px 'Microsoft YaHei', sans-serif";
+      ctx.font = `400 12px ${FONT}`;
       ctx.fillText("开始泊车后实时记录", m.l + pw / 2, m.t + ph / 2);
     }
 
     // 当前时刻游标
     if (this.cursor !== null && data?.t?.length) {
-      ctx.strokeStyle = "rgba(237, 247, 244, 0.5)";
+      ctx.strokeStyle = c.text3;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(X(this.cursor), m.t);
@@ -205,7 +202,7 @@ export class TimeSeriesChart {
       const t = ((this.hoverX - m.l) / pw) * this.duration;
       const i = nearestIndex(data.t, t);
       const x = X(data.t[i]);
-      ctx.strokeStyle = "rgba(237, 247, 244, 0.7)";
+      ctx.strokeStyle = c.text3;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(x, m.t);
@@ -216,8 +213,8 @@ export class TimeSeriesChart {
       for (const s of this.series) {
         const v = data[s.key]?.[i];
         if (v === undefined) continue;
-        ctx.fillStyle = s.color;
-        ctx.strokeStyle = "#0b1715";
+        ctx.fillStyle = c[s.color];
+        ctx.strokeStyle = c.panel;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(x, Y(v), 4, 0, Math.PI * 2);
@@ -225,18 +222,18 @@ export class TimeSeriesChart {
         ctx.stroke();
         lines.push(`${s.label}: ${v.toFixed(this.decimals)} ${this.unit}`);
       }
-      ctx.font = "500 10.5px Inter, 'Microsoft YaHei', sans-serif";
+      ctx.font = `400 12px ${FONT}`;
       const bw = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
       const bh = lines.length * 15 + 8;
       const bx = x + bw + 12 > w ? x - bw - 8 : x + 8;
-      ctx.fillStyle = "rgba(7, 16, 15, 0.94)";
-      ctx.strokeStyle = "rgba(146, 196, 181, 0.3)";
+      ctx.fillStyle = c.panel;
+      ctx.strokeStyle = c.line;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.rect(bx, m.t + 2, bw, bh);
+      ctx.roundRect(bx, m.t + 2, bw, bh, 8);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = "#edf7f4";
+      ctx.fillStyle = c.text;
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
       lines.forEach((l, k) => ctx.fillText(l, bx + 8, m.t + 7 + k * 15));

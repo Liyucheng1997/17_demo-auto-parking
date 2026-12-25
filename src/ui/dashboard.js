@@ -1,9 +1,11 @@
 /**
- * 驾驶舱仪表：方向盘转角（= 前轮转角 × 转向传动比）、挡位、车速、
- * 12 路超声波雷达俯视环形示意。
+ * 驾驶舱：方向盘（= 前轮转角 × 转向传动比）、挡位、车速、12 路超声波雷达。
  */
 
 import { ultrasonicLayout } from "../model/vehicle.js";
+import { theme } from "./theme.js";
+
+const FONT = '-apple-system, "SF Pro Display", "PingFang SC", "Microsoft YaHei", sans-serif';
 
 export class Dashboard {
   constructor(canvas) {
@@ -12,115 +14,127 @@ export class Dashboard {
   }
 
   resize() {
-    const rect = this.canvas.getBoundingClientRect();
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.w = rect.width;
-    this.h = rect.height;
-    this.canvas.width = Math.round(rect.width * this.dpr);
-    this.canvas.height = Math.round(rect.height * this.dpr);
+    this.w = this.canvas.clientWidth;
+    this.h = this.canvas.clientHeight;
+    this.canvas.width = Math.round(this.w * this.dpr);
+    this.canvas.height = Math.round(this.h * this.dpr);
   }
 
   render({ vehicle, state, gear = "P", readings = [] }) {
     if (!this.w) this.resize();
-    const ctx = this.ctx;
-    const { w, h, dpr } = this;
+    if (!this.w) return;
+    const { ctx, w, h, dpr } = this;
+    const c = theme();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     const delta = state?.delta || 0;
-    const v = state?.v || 0;
-    const wheelDeg = (delta * 180) / Math.PI * vehicle.steeringRatio;
+    const wheelDeg = ((delta * 180) / Math.PI) * vehicle.steeringRatio;
+    const top = h * 0.5;
 
-    // —— 方向盘 ——
-    const r = Math.min(h * 0.36, w * 0.16);
-    const cx = r + 14;
-    const cy = h / 2 + 2;
+    this.#wheel(c, 46, top / 2 + 2, Math.min(42, top / 2 - 4), wheelDeg);
+
+    // 车速与挡位
+    const x = w - 2;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = c.text;
+    ctx.font = `600 38px ${FONT}`;
+    ctx.fillText((gear === "P" ? 0 : Math.abs(state?.v || 0) * 3.6).toFixed(1), x - 38, top / 2 + 8);
+    ctx.font = `400 13px ${FONT}`;
+    ctx.fillStyle = c.text2;
+    ctx.fillText("km/h", x, top / 2 + 8);
+    ctx.font = `600 14px ${FONT}`;
+    ["D", "N", "R", "P"].forEach((g, i) => {
+      ctx.fillStyle = g === gear ? (g === "R" ? c.reverse : c.primary) : c.text4;
+      ctx.fillText(g, x - i * 24, top / 2 + 34);
+    });
+    ctx.textAlign = "left";
+    ctx.font = `400 12px ${FONT}`;
+    ctx.fillStyle = c.text2;
+    ctx.fillText(`${Math.round(wheelDeg)}°`, 100, top / 2 + 34);
+
+    this.#radar(c, vehicle, readings, top + 4, h - top - 4);
+  }
+
+  #wheel(c, cx, cy, r, deg) {
+    const ctx = this.ctx;
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate((-wheelDeg * Math.PI) / 180);
-    ctx.strokeStyle = "#2b3f3a";
-    ctx.lineWidth = r * 0.2;
+    ctx.rotate((-deg * Math.PI) / 180);
+    ctx.lineCap = "round";
+    ctx.strokeStyle = c.text;
+    ctx.lineWidth = r * 0.15;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+    ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.strokeStyle = "#45e6a7";
-    ctx.lineWidth = r * 0.2;
+    // 三辐与中央护盖
+    ctx.fillStyle = c.text;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.86, -Math.PI / 2 - 0.16, -Math.PI / 2 + 0.16);
-    ctx.stroke();
-    ctx.strokeStyle = "#2b3f3a";
-    ctx.lineWidth = r * 0.14;
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.8, 0);
-    ctx.lineTo(r * 0.8, 0);
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, r * 0.8);
-    ctx.stroke();
-    ctx.fillStyle = "#132622";
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2);
+    ctx.moveTo(-r * 0.88, -r * 0.1);
+    ctx.quadraticCurveTo(0, -r * 0.34, r * 0.88, -r * 0.1);
+    ctx.lineTo(r * 0.88, r * 0.1);
+    ctx.quadraticCurveTo(r * 0.36, r * 0.12, r * 0.13, r * 0.42);
+    ctx.lineTo(r * 0.1, r * 0.88);
+    ctx.lineTo(-r * 0.1, r * 0.88);
+    ctx.lineTo(-r * 0.13, r * 0.42);
+    ctx.quadraticCurveTo(-r * 0.36, r * 0.12, -r * 0.88, r * 0.1);
+    ctx.closePath();
     ctx.fill();
+    ctx.strokeStyle = c.primary;
+    ctx.lineCap = "butt";
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.92, -Math.PI / 2 - 0.14, -Math.PI / 2 + 0.14);
+    ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = "#edf7f4";
-    ctx.font = `700 ${Math.round(r * 0.26)}px Inter, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(`${Math.round(wheelDeg)}°`, cx, cy);
-    ctx.fillStyle = "#829b94";
-    ctx.font = "500 10px 'Microsoft YaHei', sans-serif";
-    ctx.fillText(`前轮 ${(delta * 57.2958).toFixed(1)}°`, cx, h - 8);
+  }
 
-    // —— 挡位与车速 ——
-    const gx = cx + r + 26;
-    ctx.textAlign = "left";
-    ctx.font = "800 13px Inter, sans-serif";
-    ["P", "R", "N", "D"].forEach((g, i) => {
-      const active = g === gear;
-      ctx.fillStyle = active ? (g === "R" ? "#ffa24c" : "#45e6a7") : "#3a4f4a";
-      ctx.fillText(g, gx + i * 17, 20);
-    });
-    ctx.fillStyle = "#edf7f4";
-    ctx.font = "700 30px Inter, sans-serif";
-    ctx.fillText(`${(Math.abs(v) * 3.6).toFixed(1)}`, gx, h / 2 + 8);
-    ctx.fillStyle = "#829b94";
-    ctx.font = "500 10.5px Inter, sans-serif";
-    ctx.fillText("km/h", gx, h / 2 + 32);
-
-    // —— 雷达环 ——
-    const rx = w - Math.min(w * 0.22, h * 0.62) - 10;
-    const ry = h / 2;
-    const scale = Math.min(h / 9.5, (w - rx) / 4.6);
-    ctx.save();
-    ctx.translate(rx + scale * 1.2, ry);
-    ctx.rotate(-Math.PI / 2);
-    // 车身（后轴原点 → 车身中心）
+  #radar(c, vehicle, readings, y0, height) {
+    const ctx = this.ctx;
+    const scale = Math.min((this.w - 110) / 7.2, height / 3.9);
     const off = vehicle.length / 2 - vehicle.rearOverhang;
-    ctx.fillStyle = "#1c3a31";
-    ctx.strokeStyle = "rgba(69, 230, 167, 0.7)";
-    ctx.lineWidth = 1;
-    const bx = (off - vehicle.length / 2) * scale;
-    const by = (-vehicle.width / 2) * scale;
-    ctx.fillRect(bx, by, vehicle.length * scale, vehicle.width * scale);
-    ctx.strokeRect(bx, by, vehicle.length * scale, vehicle.width * scale);
-    const layout = ultrasonicLayout(vehicle);
-    for (const sensor of layout) {
-      const reading = readings.find((rd) => rd.id === sensor.id);
-      const d = reading?.distance ?? null;
-      const color = d === null ? "rgba(69,230,167,0.18)" : d < 0.3 ? "#ff4b44" : d < 0.6 ? "#ff9a4a" : d < 1.2 ? "#f4c86a" : "#45e6a7";
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 3.2;
-      ctx.lineCap = "round";
-      const rr = 0.45 * scale;
-      const sx = sensor.x * scale;
-      const sy = -sensor.y * scale;
+    ctx.save();
+    ctx.translate(scale * 3.4, y0 + height / 2);
+    // 车身俯视轮廓
+    const L = vehicle.length * scale;
+    const W = vehicle.width * scale;
+    ctx.fillStyle = c.fill;
+    ctx.beginPath();
+    ctx.roundRect(-L / 2, -W / 2, L, W, [W * 0.28, W * 0.42, W * 0.42, W * 0.28]);
+    ctx.fill();
+    ctx.fillStyle = c.text4;
+    const glass = (pts) => {
       ctx.beginPath();
-      ctx.arc(sx, sy, rr, -sensor.yaw - 0.35, -sensor.yaw + 0.35);
-      ctx.stroke();
+      pts.forEach(([a, b], i) => (i ? ctx.lineTo(a * L, b * W) : ctx.moveTo(a * L, b * W)));
+      ctx.closePath();
+      ctx.fill();
+    };
+    glass([[0.2, -0.38], [0.2, 0.38], [0.07, 0.31], [0.07, -0.31]]);
+    glass([[-0.31, -0.33], [-0.31, 0.33], [-0.18, 0.3], [-0.18, -0.3]]);
+    for (const s of ultrasonicLayout(vehicle)) {
+      const d = readings.find((r) => r.id === s.id)?.distance ?? null;
+      const color = d === null ? c.fillHover : d < 0.3 ? c.danger : d < 0.6 ? c.reverse : d < 1.2 ? c.caution : c.success;
+      const bars = d === null ? 1 : d < 0.3 ? 1 : d < 0.6 ? 2 : 3;
+      ctx.strokeStyle = color;
+      ctx.lineCap = "round";
+      ctx.lineWidth = 2.6;
+      for (let i = 0; i < bars; i += 1) {
+        ctx.globalAlpha = i === bars - 1 ? 1 : 0.35;
+        ctx.beginPath();
+        ctx.arc((s.x - off) * scale, -s.y * scale, (0.34 + i * 0.26) * scale, -s.yaw - 0.42, -s.yaw + 0.42);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
     }
     ctx.restore();
-    const nearest = readings.reduce((m, rd) => (rd.distance !== null && rd.distance < m ? rd.distance : m), Infinity);
-    ctx.fillStyle = nearest < 0.3 ? "#ff6b66" : "#829b94";
-    ctx.font = "600 10.5px 'Microsoft YaHei', sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(Number.isFinite(nearest) ? `最近 ${nearest.toFixed(2)} m` : "雷达无回波", rx + scale * 1.2, h - 8);
+    const nearest = readings.reduce((m, r) => (r.distance !== null && r.distance < m ? r.distance : m), Infinity);
+    const seen = Number.isFinite(nearest);
+    ctx.textAlign = "right";
+    ctx.fillStyle = seen && nearest < 0.3 ? c.danger : c.text;
+    ctx.font = `600 20px ${FONT}`;
+    ctx.fillText(seen ? `${nearest.toFixed(2)} m` : "--", this.w - 2, y0 + height / 2 + 4);
+    ctx.fillStyle = c.text2;
+    ctx.font = `400 12px ${FONT}`;
+    ctx.fillText(seen ? "最近障碍" : "无回波", this.w - 2, y0 + height / 2 + 22);
   }
 }
